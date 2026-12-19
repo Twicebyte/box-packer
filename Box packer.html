@@ -1,0 +1,783 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Box packer</title>
+<meta name="claude:search" content="A minimal 3D packing calculator in two full-screen steps. Configure: carton sizes, weight limit, padding and a list of boxes with sizes, weights and quantities, then Calculate. Plan: slides in from the right with per-carton isometric packing drawings with colour-coded boxes, a scrollable bottom-up checklist per carton, and a manifest sidebar with overall progress, assembled/packed/sealed ticks and shipment totals.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work tool, quiet and exact
+   IDEA a packing slip in two screens side by side: fill the slip, then the plan slides in beside it
+   PICTURE isometric carton with colour-coded boxes, the chosen one outlined in the accent
+   COLOUR paper white, near-black ink, grey rules, one indigo accent; box colours only in drawings and swatches
+   TYPE Inter, scale 13/14/16/20/28/40; JetBrains Mono for dimensions and weights
+   LAYOUT app shell: 64px bar + full-height panes; each pane = main area + 360-400px side column; only lists scroll */
+:root{color-scheme:light dark;
+  --bg:light-dark(#fff,#111318);--ink:light-dark(#14161b,#eceef2);--mute:light-dark(#5f6470,#a0a6b2);
+  --line:light-dark(#e4e6ea,#2a2e36);--soft:light-dark(#f6f7f9,#1a1d23);
+  --acc:light-dark(#4f46e5,#8b8cf8);--acc-ink:light-dark(#fff,#111318);--acc-soft:light-dark(#eef0ff,#23254a);
+  --err:light-dark(#c62828,#ff7a7a);
+  --s1:4px;--s2:8px;--s3:12px;--s4:16px;--s5:24px;--s6:32px;--s7:48px;
+  --r:10px;--ease:cubic-bezier(.65,0,.35,1);--bar:64px;--side:380px}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;overflow:hidden}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;accent-color:var(--acc);-webkit-font-smoothing:antialiased}
+button,input,textarea{font:inherit;color:inherit}
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:14px}
+svg.i{width:20px;height:20px;flex:none;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+[hidden]{display:none!important}
+.vh{position:absolute!important;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;white-space:nowrap}
+.scroll{overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-gutter:stable}
+@supports not (accent-color:red){input[type=checkbox]{appearance:none;width:20px;height:20px;border:2px solid var(--mute);border-radius:5px;display:inline-grid;place-items:center;background:var(--bg)}input[type=checkbox]:checked{background:var(--acc);border-color:var(--acc)}input[type=checkbox]:checked::after{content:"";width:10px;height:6px;border:2px solid var(--acc-ink);border-top:0;border-right:0;transform:translateY(-1px) rotate(-45deg)}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:0s!important;animation-duration:0s!important}}
+</style>
+</head>
+<body>
+<style>
+.bar{position:relative;z-index:20;display:flex;align-items:center;gap:var(--s3);height:var(--bar);padding:0 var(--s5);background:var(--bg);border-bottom:1px solid var(--line)}
+.brand{font-size:16px;font-weight:700;display:flex;align-items:center;gap:var(--s2);margin:0}
+.brand svg{color:var(--acc)}
+.stepper{position:relative;display:flex;gap:var(--s1);margin-left:var(--s5);padding:var(--s1);background:var(--soft);border-radius:999px;isolation:isolate}
+.stepper .thumb{position:absolute;z-index:-1;top:var(--s1);bottom:var(--s1);left:0;width:0;border-radius:999px;background:var(--bg);box-shadow:0 1px 3px rgba(0,0,0,.12);transition:transform .5s var(--ease),width .5s var(--ease)}
+.stepper button{display:flex;align-items:center;gap:var(--s2);border:0;background:none;border-radius:999px;padding:6px 14px;min-height:36px;font-size:14px;font-weight:500;color:var(--mute);cursor:pointer;transition:color .3s}
+.stepper button b{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;border:1.5px solid currentColor;font-size:12px;transition:background .3s,color .3s,border-color .3s}
+.stepper button[aria-current=step]{color:var(--ink)}
+.stepper button[aria-current=step] b{background:var(--acc);border-color:var(--acc);color:var(--acc-ink)}
+.stepper button:disabled{opacity:.45;cursor:default}
+.spacer{flex:1}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:var(--s2);border:1px solid var(--line);background:var(--bg);padding:0 var(--s4);min-height:44px;border-radius:var(--r);cursor:pointer;font-size:15px;font-weight:600;white-space:nowrap;transition:background .15s,border-color .15s}
+.btn:hover{background:var(--soft);border-color:color-mix(in srgb,var(--ink) 25%,var(--line))}
+.btn.pri{background:var(--acc);border-color:var(--acc);color:var(--acc-ink)}
+.btn.pri:hover{background:color-mix(in srgb,var(--acc) 88%,#000)}
+.btn.ghost{border-color:transparent;background:none}
+.btn:disabled{opacity:.5;cursor:default}
+.ib{display:inline-grid;place-items:center;width:44px;height:44px;border:0;background:none;border-radius:8px;cursor:pointer;color:var(--mute)}
+.ib:hover{background:var(--soft);color:var(--ink)}
+.ib:disabled{opacity:.3;cursor:default}
+.pct{font:600 13px 'JetBrains Mono',monospace;background:var(--acc-soft);color:var(--acc);border-radius:999px;padding:2px 8px}
+.ttag{display:inline-grid;place-items:center;min-width:24px;height:24px;padding:0 6px;border-radius:6px;font:700 13px Inter,sans-serif;background:var(--ink);color:var(--bg)}
+.sw{width:12px;height:12px;border-radius:3px;flex:none;box-shadow:inset 0 0 0 1px rgba(0,0,0,.15)}
+.note{font-size:13px;color:var(--mute);margin:var(--s3) 0 0}
+.warn{border:1px solid var(--err);color:var(--err);border-radius:var(--r);padding:var(--s3) var(--s4);margin-bottom:var(--s4);font-size:14px}
+@media(max-width:640px){.bar{padding:0 var(--s4);gap:var(--s2)}.stepper{margin-left:auto}.stepper button{padding:6px 10px}.stepper .lbl{display:none}.brand .lbl{display:none}}
+
+/* two panes side by side; the track slides */
+.views{height:calc(100svh - var(--bar));overflow:clip}
+.track{display:flex;width:300%;height:100%;transform:translateX(0);transition:transform .6s var(--ease)}
+.track.at2{transform:translateX(calc(-100% / 3))}
+.track.at3{transform:translateX(calc(-200% / 3))}
+.pane{width:calc(100% / 3);height:100%;position:relative}
+</style>
+<header class="bar">
+  <p class="brand"><svg class="i" viewBox="0 0 24 24"><path d="M3 7.5 12 3l9 4.5v9L12 21l-9-4.5z"/><path d="M3 7.5 12 12l9-4.5M12 12v9"/></svg><span class="lbl">Box packer</span></p>
+  <nav class="stepper" aria-label="Steps">
+    <span class="thumb" id="thumb" aria-hidden="true"></span>
+    <button id="go1" aria-current="step"><b>1</b><span class="lbl">Configure</span></button>
+    <button id="go2" disabled><b>2</b><span class="lbl">Plan</span></button>
+    <button id="go3"><b>3</b><span class="lbl">Export</span></button>
+  </nav>
+  <span class="spacer"></span>
+  <button class="btn" id="openman" aria-controls="drawer" aria-expanded="false" hidden><svg class="i" viewBox="0 0 24 24"><path d="M9 4h6v3H9z"/><path d="M15 5h3v15H6V5h3"/><path d="m9 12 2 2 4-4M9 17h6"/></svg>Manifest <span class="pct" id="manpct">0%</span></button>
+</header>
+
+<div class="views"><div class="track" id="track">
+
+<!-- ============ STEP 1 ============ -->
+<style>
+.cfgv{display:grid;grid-template-columns:minmax(0,1fr) var(--side)}
+.c-boxes{display:flex;flex-direction:column;min-height:0;padding:var(--s6) var(--s5) var(--s5)}
+.cside{display:flex;flex-direction:column;min-height:0;background:var(--soft);border-left:1px solid var(--line)}
+.cside .sc{flex:1;min-height:0;padding:0 var(--s4) 0 var(--s5)}
+.intro{padding:var(--s6) 0 var(--s4)}
+.c-cartons,.c-limits{margin-bottom:var(--s4)}
+.go{padding:var(--s4) var(--s5) var(--s5);border-top:1px solid var(--line)}
+.intro h1{font-size:28px;line-height:1.15;letter-spacing:-.02em;margin:0 0 var(--s2)}
+.intro p{color:var(--mute);font-size:14px;margin:0}
+.card{border:1px solid var(--line);border-radius:14px;padding:var(--s4);background:var(--bg)}
+.card h2,.c-boxes h2{font-size:16px;font-weight:600;margin:0 0 var(--s1);display:flex;align-items:center;gap:var(--s2)}
+.card h2 svg,.c-boxes h2 svg{color:var(--mute)}
+.sub{font-size:14px;color:var(--mute);margin:0 0 var(--s3)}
+.c-boxes .head{display:flex;align-items:end;gap:var(--s4);margin-bottom:var(--s3)}
+.c-boxes .head .sum{margin-left:auto;font-size:14px;color:var(--mute);display:flex;gap:var(--s4)}
+.c-boxes .head .sum b{color:var(--ink);font-weight:600}
+.tblwrap{flex:1;min-height:0;border:1px solid var(--line);border-radius:14px;padding:0 var(--s3)}
+table.in{width:100%;border-collapse:separate;border-spacing:var(--s2) var(--s2)}
+#ctypes-t{margin:calc(var(--s2) * -1)}
+table.in th{font-size:13px;font-weight:500;color:var(--mute);text-align:left;padding:0 0 0 2px}
+#items thead th{position:sticky;top:0;background:var(--bg);z-index:1;padding:var(--s3) 0 var(--s1) 2px;box-shadow:0 8px 0 var(--bg)}
+table.in td{padding:0}
+.inp{width:100%;border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:0 var(--s3);height:44px;font-size:16px;transition:border-color .15s,box-shadow .15s}
+.inp:hover{border-color:color-mix(in srgb,var(--ink) 30%,var(--line))}
+.inp:focus{outline:none;border-color:var(--acc);box-shadow:0 0 0 3px color-mix(in srgb,var(--acc) 20%,transparent)}
+.inp.n{text-align:right;font-family:'JetBrains Mono',ui-monospace,monospace;font-size:15px;padding:0 var(--s2)}
+.nmcell{display:flex;align-items:center;gap:var(--s2)}
+.row-act{display:flex;gap:var(--s2);margin-top:var(--s3);flex-wrap:wrap}
+.fields{display:grid;grid-template-columns:1fr 1fr;gap:var(--s3)}
+.field{display:grid;gap:var(--s1);align-content:start}
+.field label{font-size:14px;font-weight:500}
+.field .unit{position:relative}
+.field .unit .inp{padding-right:44px}
+.field .unit span{position:absolute;right:var(--s3);top:50%;translate:0 -50%;color:var(--mute);font-size:14px;pointer-events:none}
+.fields small{grid-column:1/-1;color:var(--mute);font-size:13px}
+.paste textarea{width:100%;min-height:112px;border:1px solid var(--line);border-radius:8px;padding:var(--s3);font:14px/1.5 'JetBrains Mono',ui-monospace,monospace;background:var(--bg);margin-top:var(--s3);resize:vertical}
+.paste textarea:focus{outline:none;border-color:var(--acc);box-shadow:0 0 0 3px color-mix(in srgb,var(--acc) 20%,transparent)}
+.go .btn{position:relative;overflow:hidden;width:100%;min-height:64px;font-size:20px;border-radius:14px;box-shadow:0 8px 24px color-mix(in srgb,var(--acc) 30%,transparent)}
+.go .btn svg{width:24px;height:24px}
+.calcbar{position:absolute;left:0;bottom:0;height:4px;background:color-mix(in srgb,var(--acc-ink) 60%,transparent);width:0;transition:width .1s linear}
+.msg{color:var(--err);font-size:14px;font-weight:500;text-align:center;margin:var(--s2) 0 0}
+.msg:empty{display:none}
+@media(max-width:899px){
+  .cfgv{display:flex;flex-direction:column;overflow-y:auto;overscroll-behavior:contain}
+  .cside,.cside .sc{display:contents}
+  .intro{order:1;padding:var(--s5) var(--s4) var(--s4)}.c-cartons{order:2;margin:0 var(--s4) var(--s4)}.c-limits{order:3;margin:0 var(--s4)}
+  .c-boxes{order:4;padding:var(--s5) var(--s4) 0}.tblwrap{overflow:visible;flex:none}
+  .c-boxes{padding-bottom:120px}
+  .go{position:fixed;left:0;bottom:0;width:100vw;z-index:2;padding:var(--s4);border:0;background:linear-gradient(transparent,var(--bg) 35%)}}
+@media(max-width:760px){
+  #items thead{display:none}#items tbody tr{display:grid;grid-template-columns:repeat(5,minmax(0,1fr)) 44px;gap:var(--s2);padding:var(--s3) 0;border-bottom:1px solid var(--line)}
+  #items tbody td:first-child{grid-column:1/-1}#items tbody td[data-l]::before{content:attr(data-l);display:block;font-size:12px;color:var(--mute);margin-bottom:2px}
+  table#items,#items tbody{display:block;border-spacing:0}#items colgroup{display:none}}
+</style>
+<main class="pane cfgv" id="step1" aria-label="Configure">
+  <section class="c-boxes" aria-labelledby="h-it">
+    <div class="head"><div><h2 id="h-it"><svg class="i" viewBox="0 0 24 24"><path d="M5 9h14v10H5z"/><path d="M8 9V6h8v3"/></svg>Boxes to pack</h2>
+      <p class="sub" style="margin:0">Sizes in mm, weight in kg. Boxes can be turned any way.</p></div><div class="sum" id="itemsum"></div></div>
+    <div class="tblwrap scroll">
+      <table class="in" id="items"><colgroup><col><col style="width:84px"><col style="width:84px"><col style="width:84px"><col style="width:76px"><col style="width:64px"><col style="width:44px"></colgroup>
+        <thead><tr><th>Name</th><th>Length</th><th>Width</th><th>Height</th><th>Weight</th><th>Qty</th><th><span class="vh">Remove</span></th></tr></thead><tbody></tbody></table>
+    </div>
+    <div class="paste" id="pastebox" hidden>
+      <textarea id="pastetxt" aria-label="Paste boxes" placeholder="One box per line, copied from a spreadsheet or typed:&#10;Name  Length  Width  Height  Weight  [Qty]&#10;Lamp  300  200  200  1.5&#10;Books 400  300  250  12  3"></textarea>
+    </div>
+    <div class="row-act">
+      <span id="acts1"><button class="btn" id="additem"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Add box</button>
+      <button class="btn" id="pastebtn" aria-expanded="false" aria-controls="pastebox"><svg class="i" viewBox="0 0 24 24"><path d="M9 4h6v3H9z"/><path d="M15 5h3v15H6V5h3"/></svg>Paste list</button></span>
+      <span id="acts2" hidden><button class="btn pri" id="pasteadd">Add these boxes</button> <button class="btn ghost" id="pastecancel">Cancel</button></span>
+      <span class="spacer"></span>
+      <span class="note" id="samplenote" style="margin:0;align-self:center">Sample boxes. Replace them with yours.</span>
+      <button class="btn ghost" id="clearitems"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg><span>Clear all</span></button>
+    </div>
+  </section>
+
+  <div class="cside">
+  <div class="sc scroll">
+  <div class="intro"><h1>Pack boxes into cartons</h1><p>Set the cartons you can use and the boxes to ship. You get the fewest cartons, a drawing of each and a checklist to pack by.</p></div>
+
+  <section class="card c-cartons" aria-labelledby="h-ct">
+    <h2 id="h-ct"><svg class="i" viewBox="0 0 24 24"><path d="M3 7.5 12 3l9 4.5v9L12 21l-9-4.5z"/><path d="M3 7.5 12 12l9-4.5M12 12v9"/></svg>Carton sizes</h2>
+    <p class="sub">Outside dimensions, mm.</p>
+    <table class="in" id="ctypes-t"><colgroup><col style="width:28px"><col><col><col><col style="width:44px"></colgroup>
+      <thead><tr><th></th><th>L</th><th>W</th><th>H</th><th></th></tr></thead><tbody id="ctypes"></tbody></table>
+    <div class="row-act"><button class="btn" id="addtype"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Add size</button></div>
+  </section>
+
+  <section class="card c-limits" aria-labelledby="h-lim">
+    <h2 id="h-lim"><svg class="i" viewBox="0 0 24 24"><path d="M6 20h12M12 4v3M8 7h8l3 9H5z"/></svg>Limits</h2>
+    <p class="sub">Applied to every carton.</p>
+    <div class="fields">
+      <div class="field"><label for="mw">Max weight</label><div class="unit"><input class="inp n" id="mw" inputmode="decimal"><span>kg</span></div></div>
+      <div class="field"><label for="pad">Padding</label><div class="unit"><input class="inp n" id="pad" inputmode="decimal"><span>mm</span></div></div>
+      <small>Padding is the wrap or filler on each side, between the boxes and the carton walls.</small>
+    </div>
+  </section>
+
+  </div>
+  <div class="go">
+    <button class="btn pri" id="calc"><svg class="i" viewBox="0 0 24 24"><path d="M3 7.5 12 3l9 4.5v9L12 21l-9-4.5z"/><path d="M3 7.5 12 12l9-4.5M12 12v9"/></svg><span id="calclbl">Calculate</span><i class="calcbar" id="calcbar"></i></button>
+    <p class="msg" id="msg" role="alert"></p>
+  </div>
+  </div>
+</main>
+
+<!-- ============ STEP 2 ============ -->
+<style>
+.planv{display:grid;grid-template-columns:minmax(0,1fr) var(--side)}
+.pmain{display:flex;flex-direction:column;min-height:0;padding:var(--s5) var(--s5) 0}
+.side{border-left:1px solid var(--line);background:var(--soft);padding:var(--s5) var(--s4) var(--s5) var(--s5)}
+.tabs{display:flex;gap:var(--s2);overflow-x:auto;padding:2px;margin:-2px -2px var(--s4);scrollbar-width:none;flex:none}
+.tab{flex:none;display:flex;align-items:center;gap:var(--s3);border:1px solid var(--line);background:var(--bg);border-radius:var(--r);padding:var(--s2) var(--s4) var(--s2) var(--s3);min-height:56px;cursor:pointer;text-align:left;transition:border-color .3s,background .3s,box-shadow .3s}
+.tab:hover{border-color:color-mix(in srgb,var(--ink) 30%,var(--line))}
+.tab[aria-selected=true]{border-color:var(--acc);background:var(--acc-soft);box-shadow:inset 0 0 0 1px var(--acc)}
+.tab b{font-size:15px;font-weight:600}
+.tab .tt{display:flex;align-items:center;gap:var(--s2)}
+.tab small{display:block;color:var(--mute);font-size:13px}
+.ring{--p:0;width:28px;height:28px;border-radius:50%;flex:none;display:grid;place-items:center;background:conic-gradient(var(--acc) calc(var(--p)*1%),var(--line) 0)}
+.ring::before{content:"";width:20px;height:20px;border-radius:50%;background:var(--bg);grid-area:1/1}
+.ring svg{grid-area:1/1;width:14px;height:14px;stroke:var(--acc-ink);position:relative}
+.ring.done{background:var(--acc)}.ring.done::before{display:none}
+.cview{flex:1;min-height:0;overflow:clip;container-type:size;margin:0 calc(var(--s5) * -1);padding:0 var(--s5)}
+.ctrack{display:flex;gap:var(--s6);height:100%;transition:transform .55s var(--ease)}
+.cpanel{flex:0 0 100%;height:100%;display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:var(--s5);padding-bottom:var(--s5)}
+.fig{background:var(--soft);border-radius:14px;padding:var(--s5);display:flex;flex-direction:column;min-height:0}
+.fig h2{margin:0;font-size:20px;display:flex;align-items:center;gap:var(--s2)}
+.fig .meta{color:var(--mute);font-size:14px;margin-top:2px}
+.fig .draw{flex:1;min-height:0;display:grid;place-items:center;margin:var(--s3) 0}
+.fig svg.iso{width:100%;height:100%;display:block}
+svg.iso g.blk{cursor:pointer;transition:opacity .2s}
+svg.iso g.blk.front{opacity:.15}
+.legend{display:flex;flex-wrap:wrap;gap:var(--s1) var(--s3);font-size:13px;color:var(--mute)}
+.legend span{display:flex;align-items:center;gap:6px}
+.lcol{display:flex;flex-direction:column;min-height:0}
+.chks{display:flex;flex-wrap:wrap;gap:var(--s2);margin-bottom:var(--s4)}
+.chk{display:inline-flex;align-items:center;gap:var(--s2);border:1px solid var(--line);border-radius:var(--r);padding:0 var(--s3);min-height:44px;cursor:pointer;font-size:15px;font-weight:500;background:var(--bg);transition:border-color .15s,background .15s}
+.chk input{width:20px;height:20px;margin:0}
+.chk.on{border-color:var(--acc);background:var(--acc-soft)}
+.lsth{display:flex;align-items:baseline;justify-content:space-between;font-weight:600;padding-bottom:var(--s2);border-bottom:1px solid var(--line)}
+.lsth span{color:var(--mute);font-weight:500;font-size:14px}
+.lst{list-style:none;margin:0;padding:0 var(--s1) var(--s4) 0;flex:1;min-height:0}
+.lst .lay{font-size:13px;color:var(--mute);padding:var(--s4) 0 var(--s1);font-weight:600}
+.lst li.r{display:grid;grid-template-columns:20px 32px minmax(0,1fr) auto;gap:var(--s3);align-items:center;padding:var(--s2);min-height:56px;border-bottom:1px solid var(--line);cursor:pointer;border-radius:6px;transition:background .15s}
+.lst li.r:hover{background:var(--soft)}
+.lst li.r.sel{background:var(--acc-soft);box-shadow:inset 3px 0 var(--acc)}
+.lst li.r.done .nm{text-decoration:line-through;color:var(--mute)}
+.lst input{width:20px;height:20px;margin:0}
+.num{font:600 13px 'JetBrains Mono',monospace;border-radius:6px;text-align:center;line-height:26px;color:#14161b}
+.lst .d{display:block;color:var(--mute);font-size:13px}
+.lst .w{font-family:'JetBrains Mono',monospace;font-size:14px;white-space:nowrap;color:var(--mute)}
+@container (max-width:719px){
+  .cpanel{display:block;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;padding-bottom:var(--s6)}
+  .fig{margin-bottom:var(--s5)}.fig .draw{height:min(56svh,420px);flex:none}.lst{overflow:visible}}
+@media(max-width:1099px){.planv{grid-template-columns:1fr}.planv>.side{display:none}}
+@media(min-width:1100px){#openman{display:none}}
+@media(max-width:640px){.pmain{padding:var(--s4) var(--s4) 0}.cview{margin:0 calc(var(--s4) * -1);padding:0 var(--s4)}.fig{padding:var(--s4)}}
+
+.mtitle{font-size:20px;margin:0 0 var(--s4);display:flex;align-items:center;gap:var(--s2)}
+.big{display:flex;align-items:baseline;gap:var(--s2)}
+.big b{font-size:40px;font-weight:700;letter-spacing:-.03em;line-height:1;color:var(--acc)}
+.big span{color:var(--mute);font-size:14px}
+.prog{height:8px;background:var(--line);border-radius:4px;overflow:hidden;margin:var(--s3) 0 var(--s2)}
+.prog i{display:block;height:100%;background:var(--acc);width:0;transition:width .4s var(--ease);border-radius:4px}
+.pcount{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--s2);margin:var(--s3) 0 var(--s5);font-size:13px;color:var(--mute)}
+.pcount b{display:block;font-size:16px;color:var(--ink)}
+.mrow{border:1px solid var(--line);background:var(--bg);border-radius:12px;padding:var(--s3) var(--s4);margin-bottom:var(--s2);transition:border-color .3s}
+.mrow.cur{border-color:var(--acc)}
+.mrow .t{display:flex;align-items:center;gap:var(--s2);font-weight:600}
+.mrow .t button{all:unset;cursor:pointer;margin-right:auto;border-radius:4px}
+.mrow .t button:hover{text-decoration:underline}
+.mrow .t button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.mrow .s{color:var(--mute);font-size:13px;margin:2px 0 var(--s3)}
+.steps3{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--s1)}
+.st{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:60px;padding:6px 4px;border-radius:8px;border:1px solid var(--line);font-size:13px;font-weight:500;cursor:pointer;background:var(--bg);text-align:center;line-height:1.2}
+.st input{width:20px;height:20px;margin:0;flex:none}
+.st .pk{font:600 14px 'JetBrains Mono',monospace;height:20px;display:grid;place-items:center}
+.st.on{border-color:var(--acc);background:var(--acc-soft)}
+.st.ro{cursor:default}
+.toth{font-size:14px;font-weight:600;margin:var(--s5) 0 0;padding-top:var(--s4);border-top:1px solid var(--line)}
+.tot{display:grid;grid-template-columns:1fr auto;align-items:center;gap:var(--s2) var(--s3);font-size:14px;margin-top:var(--s3)}
+.tot>span{display:flex;align-items:center;gap:6px;color:var(--mute)}
+.tot .ttag{color:var(--bg)}
+.tot b{font-family:'JetBrains Mono',monospace;font-weight:500;text-align:right}
+.linkbtn{all:unset;cursor:pointer;color:var(--mute);font-size:13px;margin-top:var(--s4);display:inline-flex;align-items:center;gap:6px;min-height:44px}
+.linkbtn:hover,.linkbtn.arm{color:var(--err)}
+</style>
+<main class="pane planv" id="step2" aria-label="Plan" inert>
+  <div class="pmain" id="res"></div>
+  <aside class="side scroll" aria-labelledby="mt1"><h2 class="mtitle" id="mt1">Manifest</h2><div id="man"></div></aside>
+</main>
+
+<!-- ============ STEP 3 ============ -->
+<style>
+.expv{display:grid;grid-template-columns:minmax(0,1fr) var(--side)}
+.emain{padding:var(--s5) var(--s5) var(--s7)}
+.emain h1{font-size:28px;line-height:1.15;letter-spacing:-.02em;margin:0 0 var(--s1)}
+.emain .lede{color:var(--mute);font-size:14px;margin:0 0 var(--s5)}
+.ov{display:grid;grid-template-columns:minmax(0,220px) minmax(0,1fr);gap:var(--s5);align-items:start;border:1px solid var(--line);border-radius:14px;padding:var(--s5);margin-bottom:var(--s6)}
+.ov .pcount{margin-bottom:0}
+.ovc{grid-template-columns:1fr}
+.otab td:first-child{white-space:nowrap}
+.otab{width:100%;border-collapse:collapse;font-size:14px}
+.otab th{font-size:13px;font-weight:500;color:var(--mute);text-align:left;padding:0 var(--s2) var(--s2);border-bottom:1px solid var(--line)}
+.otab td{padding:var(--s2);border-bottom:1px solid var(--line);vertical-align:middle}
+.otab tr:last-child td{border-bottom:0}
+.otab .r{text-align:right}
+.otab button{all:unset;cursor:pointer;font-weight:600;display:inline-flex;align-items:center;gap:var(--s2);border-radius:4px}
+.otab button:hover{text-decoration:underline}
+.otab button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.dot{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;border:1.5px solid var(--line);color:var(--mute);font:600 11px 'JetBrains Mono',monospace}
+.dot.on{background:var(--acc);border-color:var(--acc);color:var(--acc-ink)}
+.dot.on svg{width:13px;height:13px}
+.ph{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s3);margin-bottom:var(--s4)}
+.ph h2{font-size:20px;margin:0;margin-right:auto}
+.opts{display:flex;flex-wrap:wrap;gap:var(--s2);margin-bottom:var(--s4)}
+.paperwrap{background:var(--soft);border-radius:14px;padding:var(--s6) var(--s5);overflow-x:auto}
+.empty{border:1px dashed var(--line);border-radius:14px;padding:var(--s6);text-align:center;color:var(--mute);margin-bottom:var(--s6)}
+.empty b{display:block;color:var(--ink);font-size:16px;margin-bottom:var(--s1)}
+.store{display:flex;gap:var(--s2);align-items:flex-start;font-size:14px;border-radius:var(--r);padding:var(--s3);margin-bottom:var(--s5);background:var(--bg);border:1px solid var(--line)}
+.store svg{color:var(--acc);margin-top:1px}
+.store.bad{border-color:var(--err);color:var(--err)}.store.bad svg{color:var(--err)}
+.side h3{font-size:16px;margin:0 0 var(--s1)}
+.side .sub{margin-bottom:var(--s3)}
+.code{width:100%;min-height:120px;border:1px solid var(--line);border-radius:8px;padding:var(--s3);font:12px/1.5 'JetBrains Mono',ui-monospace,monospace;background:var(--bg);color:var(--ink);resize:vertical;word-break:break-all}
+.code:focus{outline:none;border-color:var(--acc);box-shadow:0 0 0 3px color-mix(in srgb,var(--acc) 20%,transparent)}
+.code[readonly]{color:var(--mute)}
+.blk2{margin-bottom:var(--s6)}
+.okmsg{font-size:14px;margin:var(--s2) 0 0;color:var(--acc);font-weight:500}.okmsg.err{color:var(--err)}.okmsg:empty{display:none}
+@media(max-width:1099px){.expv{display:block;overflow-y:auto;overscroll-behavior:contain}.expv>.side{border-left:0;border-top:1px solid var(--line)}.expv .emain{overflow:visible}}
+@media(max-width:640px){.emain{padding:var(--s5) var(--s4) var(--s6)}.ov{grid-template-columns:1fr;padding:var(--s4)}.paperwrap{padding:var(--s3)}.otab .hm{display:none}.ovc{grid-template-columns:repeat(3,1fr)}}
+</style>
+<style id="pcss">.paper{--bg:#fff;--ink:#14161b;--mute:#5f6470;--line:#d9dce1;--soft:#f6f7f9;color-scheme:light;background:#fff;color:#14161b;font:13px/1.45 Inter,system-ui,sans-serif;max-width:794px;margin:0 auto;padding:48px 52px;box-shadow:0 2px 12px rgba(0,0,0,.08);border-radius:4px}
+.paper h1{font-size:24px;margin:0;letter-spacing:-.01em}
+.paper .pm{color:#5f6470;margin:2px 0 16px}
+.paper .kv{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:0 0 20px}
+.paper .kv div{border:1px solid #d9dce1;border-radius:6px;padding:8px 10px}
+.paper .kv b{display:block;font-size:16px}
+.paper .kv span{color:#5f6470;font-size:12px}
+.paper h2{font-size:16px;margin:24px 0 8px;display:flex;align-items:center;gap:8px}
+.paper table{width:100%;border-collapse:collapse}
+.paper th{text-align:left;font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:#5f6470;border-bottom:1.5px solid #14161b;padding:6px 6px}
+.paper td{border-bottom:1px solid #d9dce1;padding:6px 6px;vertical-align:middle}
+.paper .r{text-align:right}.paper .c{text-align:center}
+.paper .m{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:12px}
+.paper .tg{-webkit-print-color-adjust:exact;print-color-adjust:exact;display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 5px;border-radius:4px;background:#14161b;color:#fff;font-weight:700;font-size:11px}
+.paper .cb{display:inline-block;width:14px;height:14px;border:1.5px solid #14161b;border-radius:3px;vertical-align:middle;position:relative}
+.paper .cb.on::after{content:"";position:absolute;left:3px;top:0;width:4px;height:8px;border:solid #14161b;border-width:0 2px 2px 0;transform:rotate(45deg)}
+.paper .nb{display:inline-block;min-width:22px;text-align:center;border-radius:4px;font:600 11px/18px 'JetBrains Mono',monospace;color:#14161b;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.paper .pc{margin-top:8px;break-inside:avoid-page}
+.paper .pc.pg{break-before:page}
+.paper .pcg{display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr);gap:16px;align-items:start}
+.paper .pcg.nodraw{grid-template-columns:1fr}
+.paper .pcg svg{width:100%;height:auto;max-height:280px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.paper .lay td{background:#f6f7f9;color:#5f6470;font-size:11px;font-weight:600;padding:3px 6px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.paper .sig{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-top:28px;color:#5f6470;font-size:12px}
+.paper .sig div{border-top:1px solid #14161b;padding-top:4px}
+.paper .warnp{border:1px solid #c62828;color:#c62828;border-radius:6px;padding:8px 10px;margin-bottom:16px}
+#printdoc{display:none}
+@page{margin:14mm}
+@media print{html,body{height:auto;overflow:visible;background:#fff}body>*:not(#printdoc){display:none!important}#printdoc{display:block}#printdoc .paper{box-shadow:none;padding:0;max-width:none;border-radius:0}}
+</style>
+<main class="pane expv" id="step3" aria-label="Export" inert>
+  <div class="emain scroll">
+    <h1>Export</h1>
+    <p class="lede">Check where packing stands, print the manifest, or move your work to another device with a save code.</p>
+    <div id="eover"></div>
+    <section aria-labelledby="h-print" id="printsec">
+      <div class="ph"><h2 id="h-print">Printable manifest</h2>
+        <button class="btn" id="dlhtml"><svg class="i" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Download</button>
+        <button class="btn pri" id="printbtn"><svg class="i" viewBox="0 0 24 24"><path d="M7 9V4h10v5M7 17H5v-6h14v6h-2"/><path d="M7 14h10v6H7z"/></svg>Print</button></div>
+      <div class="opts">
+        <label class="chk"><input type="checkbox" id="o-det" checked>Box lists</label>
+        <label class="chk"><input type="checkbox" id="o-draw" checked>Drawings</label>
+        <label class="chk"><input type="checkbox" id="o-page">One carton per page</label>
+        <label class="chk"><input type="checkbox" id="o-ticks" checked>Show current ticks</label>
+      </div>
+      <div class="paperwrap"><div class="paper" id="pdoc"></div></div>
+      <p class="note">If the print dialog doesn’t open here, use Download and print the file from your browser.</p>
+    </section>
+  </div>
+  <aside class="side scroll" aria-labelledby="h-save">
+    <h2 class="mtitle" id="h-save">Save and load</h2>
+    <div class="store" id="storestat"></div>
+    <div class="blk2">
+      <h3>Save code</h3>
+      <p class="sub">Your cartons, boxes, plan and ticks in one line of text. Keep it somewhere safe or paste it on another device.</p>
+      <textarea class="code" id="savecode" readonly aria-label="Save code"></textarea>
+      <div class="row-act"><button class="btn pri" id="copycode"><svg class="i" viewBox="0 0 24 24"><path d="M9 9h10v10H9z"/><path d="M5 15V5h10"/></svg>Copy code</button></div>
+      <p class="okmsg" id="copymsg" role="status"></p>
+    </div>
+    <div class="blk2">
+      <h3>Load from code</h3>
+      <p class="sub">Replaces everything here with what the code contains.</p>
+      <textarea class="code" id="loadcode" aria-label="Paste a save code" placeholder="Paste a save code"></textarea>
+      <div class="row-act"><button class="btn" id="loadbtn"><svg class="i" viewBox="0 0 24 24"><path d="M12 20V9M7 14l5-5 5 5M5 4h14"/></svg><span>Load</span></button></div>
+      <p class="okmsg" id="loadmsg" role="status"></p>
+    </div>
+  </aside>
+</main>
+</div></div>
+<div id="printdoc"></div>
+
+<!-- ============ drawer (narrow screens) ============ -->
+<style>
+.Drawer{--drawer-width:min(400px,88dvw);--drawer-backdrop:0;inset:0;width:auto;height:auto;max-width:none;max-height:none;margin:0;padding:0;background:transparent;border:0;overflow:visible}
+.Drawer::backdrop{background:#000;opacity:calc(var(--drawer-backdrop)/2.5)}
+.Drawer-scroller{position:relative;display:grid;grid-template-columns:100% var(--drawer-width);overflow-x:scroll;overscroll-behavior:none;scrollbar-width:none;scroll-snap-type:x mandatory;height:100svh}
+.Drawer-scroller::-webkit-scrollbar{display:none}
+@media (prefers-reduced-motion:no-preference){.Drawer-scroller{scroll-behavior:smooth}}
+.Drawer-scroller::before{content:'';scroll-snap-align:start;scroll-initial-target:nearest}
+.Drawer-sheet{height:100svh;overflow-y:auto;overscroll-behavior:contain;scroll-snap-align:end;background:var(--soft);border-left:1px solid var(--line);padding:var(--s4) var(--s5) var(--s6);color:var(--ink)}
+.Drawer-sheet .dh{display:flex;align-items:center;justify-content:space-between;margin:0 calc(var(--s2) * -1) var(--s3) 0}
+.Drawer-sheet .dh .mtitle{margin:0}
+@supports (animation-timeline:scroll()){
+  @property --drawer-backdrop{syntax:'<number>';inherits:true;initial-value:0}
+  .Drawer{timeline-scope:--drawer-fade;animation:fade-drawer-backdrop linear both;animation-timeline:--drawer-fade}
+  .Drawer-scroller{scroll-timeline:--drawer-fade x}
+  @keyframes fade-drawer-backdrop{0%{--drawer-backdrop:0}100%{--drawer-backdrop:1}}
+}
+</style>
+<dialog class="Drawer" id="drawer" aria-labelledby="dtitle">
+  <div class="Drawer-scroller">
+    <div class="Drawer-sheet">
+      <div class="dh"><h2 class="mtitle" id="dtitle">Manifest</h2><button class="ib" id="closeman" aria-label="Close manifest" autofocus><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+      <div id="man2"></div>
+    </div>
+  </div>
+</dialog>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const KEY='box-packer-v1';
+const ICK='<svg class="i" viewBox="0 0 24 24" stroke-width="3"><path d="m5 12 5 5 9-10"/></svg>';
+const ITR='<svg class="i" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>';
+const PAL=['#8fb3f9','#f7b27a','#86d0ae','#f0a0bf','#c7adf4','#ecd06a','#7fcde0','#f29b8f','#b9c98a','#a9b8cc','#e3b3ef','#9edc8a'];
+const SAMPLE={types:[[600,400,400],[500,400,400],[500,310,400]],items:[['Board game, large',300,300,100,2.6,4],['Board game, medium',300,300,70,1.8,6],['Expansion',300,300,40,0.8,5],['Card game',190,130,60,0.5,6],['Wooden box',480,330,120,10,1],['Long box',400,275,90,3,2],['Small box',205,205,50,0.6,8]],mw:20,pad:5};
+let S;try{S=JSON.parse(localStorage.getItem(KEY)||'null')}catch(_){S=null}
+if(!S||!S.types)S={...JSON.parse(JSON.stringify(SAMPLE)),sample:true,res:null};
+S.chk=S.chk||{a:{},s:{},p:{}};if(!S.res)S.step=1;
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(_){}};
+const L=i=>'ABCDEFGH'[i]||'?';
+const fmt=w=>(Math.round(w*100)/100).toString();
+const prod=a=>a[0]*a[1]*a[2];
+const colOf=id=>PAL[(+String(id).split('.')[0])%PAL.length];
+const num=v=>+String(v).replace(',','.');
+const reduced=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// ---------- step 1: inputs ----------
+function renderInputs(){
+  $('ctypes').innerHTML=S.types.map((t,i)=>`<tr><td><span class="ttag">${L(i)}</span></td>${[0,1,2].map(j=>`<td><input class="inp n" inputmode="numeric" data-t="${i}" data-j="${j}" value="${t[j]??''}" aria-label="Carton ${L(i)} ${['length','width','height'][j]}"></td>`).join('')}<td><button class="ib" data-deltype="${i}" aria-label="Remove carton ${L(i)}" ${S.types.length<2?'disabled':''}>${ITR}</button></td></tr>`).join('');
+  $('items').tBodies[0].innerHTML=S.items.map((it,i)=>`<tr><td><span class="nmcell"><span class="sw" style="background:${PAL[i%PAL.length]}"></span><input class="inp" data-i="${i}" data-j="0" value="${esc(it[0])}" aria-label="Name of box ${i+1}"></span></td>${[1,2,3,4,5].map(j=>{const lb=['','Length','Width','Height','Weight','Qty'][j];return`<td data-l="${lb}"><input class="inp n" inputmode="${j===4?'decimal':'numeric'}" data-i="${i}" data-j="${j}" value="${it[j]??''}" aria-label="${lb} of box ${i+1}"></td>`}).join('')}<td data-l=" "><button class="ib" data-delitem="${i}" aria-label="Remove ${esc(it[0])}">${ITR}</button></td></tr>`).join('')||`<tr><td colspan="7" style="color:var(--mute);font-size:14px;padding:var(--s5) 2px">No boxes yet. Add or paste some.</td></tr>`;
+  $('mw').value=S.mw;$('pad').value=S.pad;$('samplenote').hidden=!S.sample;sumItems();
+}
+function sumItems(){const n=S.items.reduce((a,it)=>a+(+it[5]||1),0),w=S.items.reduce((a,it)=>a+(+it[4]||0)*(+it[5]||1),0);
+  $('itemsum').innerHTML=`<span><b>${n}</b> boxes</span><span><b>${fmt(w)}</b> kg</span>`}
+document.addEventListener('input',e=>{const x=e.target;
+  if(x.dataset.t!=null){S.types[+x.dataset.t][+x.dataset.j]=x.value===''?null:num(x.value);save()}
+  else if(x.dataset.i!=null){const j=+x.dataset.j;S.items[+x.dataset.i][j]=j===0?x.value:(x.value===''?null:num(x.value));S.sample=false;$('samplenote').hidden=true;save();sumItems()}
+  else if(x.id==='mw'){S.mw=num(x.value);save()}else if(x.id==='pad'){S.pad=num(x.value);save()}});
+function togglePaste(o){$('pastebox').hidden=!o;$('acts1').hidden=o;$('acts2').hidden=!o;$('pastebtn').setAttribute('aria-expanded',String(o));if(o)$('pastetxt').focus();else $('pastebtn').focus()}
+$('step1').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+  if(b.id==='addtype'&&S.types.length<8){S.types.push([400,300,300]);save();renderInputs();$('ctypes').querySelector('tr:last-child input')?.focus()}
+  else if(b.dataset.deltype!=null){S.types.splice(+b.dataset.deltype,1);save();renderInputs()}
+  else if(b.id==='additem'){S.items.push(['Box '+(S.items.length+1),300,200,200,1,1]);S.sample=false;save();renderInputs();const n=$('items').querySelector('tbody tr:last-child input');n?.focus();n?.select()}
+  else if(b.dataset.delitem!=null){S.items.splice(+b.dataset.delitem,1);save();renderInputs()}
+  else if(b.id==='clearitems'){const sp=b.querySelector('span');if(b.dataset.arm){S.items=[];S.sample=false;save();renderInputs();delete b.dataset.arm;b.style.color='';sp.textContent='Clear all'}else{b.dataset.arm=1;b.style.color='var(--err)';sp.textContent='Click again to clear';setTimeout(()=>{delete b.dataset.arm;b.style.color='';sp.textContent='Clear all'},3000)}}
+  else if(b.id==='pastebtn')togglePaste(true);
+  else if(b.id==='pastecancel')togglePaste(false);
+  else if(b.id==='pasteadd')doPaste();
+});
+function doPaste(){const rows=$('pastetxt').value.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);let bad=0;const add=[];
+  for(const l of rows){const parts=l.split(/\t|;|\s{2,}|,(?=\s*\d)/).map(s=>s.trim()).filter(Boolean),ns=[];
+    while(parts.length&&/^-?\d+([.,]\d+)?$/.test(parts[parts.length-1]))ns.unshift(num(parts.pop()));let name=parts.join(' ')||'Box',nums;
+    if(ns.length<4){const m=l.match(/^(.*?)(\d+(?:[.,]\d+)?)\D+(\d+(?:[.,]\d+)?)\D+(\d+(?:[.,]\d+)?)\D+(\d+(?:[.,]\d+)?)(?:\D+(\d+))?\s*$/);if(!m){bad++;continue}name=m[1].trim()||'Box';nums=[m[2],m[3],m[4],m[5],m[6]||1].map(num)}else nums=[...ns.slice(0,4),ns[4]||1];
+    add.push([name,...nums])}
+  if(add.length){if(S.sample){S.items=[];S.sample=false}S.items.push(...add)}
+  save();renderInputs();if(!bad){$('pastetxt').value='';togglePaste(false)}
+  $('msg').textContent=bad?`${bad} line${bad>1?'s':''} could not be read. Use: name, length, width, height, weight, quantity.`:''}
+
+// ---------- packer ----------
+function rng(seed){let a=seed*2654435761>>>0||1;return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function rots(d){const[a,b,c]=d,seen=new Set(),out=[];for(const p of[[a,b,c],[a,c,b],[b,a,c],[b,c,a],[c,a,b],[c,b,a]]){const k=p.join();if(!seen.has(k)){seen.add(k);out.push(p)}}return out}
+const ovl=(a,b)=>!(a[0]+a[3]<=b[0]||b[0]+b[3]<=a[0]||a[1]+a[4]<=b[1]||b[1]+b[4]<=a[1]||a[2]+a[5]<=b[2]||b[2]+b[5]<=a[2]);
+class PBox{
+  constructor(t,inner,mw){this.t=t;[this.W,this.D,this.H]=inner;this.pl=[];this.items=[];this.eps=new Map([['0,0,0',[0,0,0]]]);this.w=0;this.mw=mw}
+  support(p){const[x,y,z,w,d]=p;if(z===0)return 1;let s=0;for(const q of this.pl){if(Math.abs(q[2]+q[5]-z)<1)s+=Math.max(0,Math.min(x+w,q[0]+q[3])-Math.max(x,q[0]))*Math.max(0,Math.min(y+d,q[1]+q[4])-Math.max(y,q[1]))}return s/(w*d)}
+  proj(pt,ax){const[x,y,z]=pt;let best=0;for(const q of this.pl){
+    if(ax===2&&q[0]<=x&&x<q[0]+q[3]&&q[1]<=y&&y<q[1]+q[4]&&q[2]+q[5]<=z)best=Math.max(best,q[2]+q[5]);
+    if(ax===1&&q[0]<=x&&x<q[0]+q[3]&&q[2]<=z&&z<q[2]+q[5]&&q[1]+q[4]<=y)best=Math.max(best,q[1]+q[4]);
+    if(ax===0&&q[1]<=y&&y<q[1]+q[4]&&q[2]<=z&&z<q[2]+q[5]&&q[0]+q[3]<=x)best=Math.max(best,q[0]+q[3])}
+    const p=pt.slice();p[ax]=best;return p}
+  tryPlace(o){let best=null;
+    for(const[x,y,z]of this.eps.values())for(const[w,d,h]of o.rot){
+      if(x+w>this.W||y+d>this.D||z+h>this.H)continue;const p=[x,y,z,w,d,h];
+      let bad=false;for(const q of this.pl)if(ovl(p,q)){bad=true;break}if(bad)continue;
+      if(this.support(p)<.7)continue;
+      const s1=z+h*.3,s2=x+y;if(!best||s1<best[0]||(s1===best[0]&&s2<best[1]))best=[s1,s2,p]}
+    return best&&best[2]}
+  add(o,p){this.pl.push(p);this.items.push([o,p]);this.w+=o.wt;const[x,y,z,w,d,h]=p;this.eps.delete(`${x},${y},${z}`);
+    for(const e of[[x+w,y,z],[x,y+d,z],[x,y,z+h]])for(const v of[e,this.proj(e,2),this.proj(e,1),this.proj(e,0),this.proj(this.proj(e,2),1),this.proj(this.proj(e,1),2)])if(v[0]<this.W&&v[1]<this.D&&v[2]<this.H)this.eps.set(v.join(),v)}
+}
+function packRun(sel,seed,seq,tk,mw,inner){
+  const r=rng(seed+1),kf=[o=>prod(o.d),o=>{const s=o.d.slice().sort((a,b)=>a-b);return s[1]*s[2]},o=>o.wt][seed%3];
+  const it=sel.map(o=>[o,kf(o)*(1+(seed>2?(r()-.5)*.4:0))]).sort((a,b)=>b[1]-a[1]).map(x=>x[0]);
+  const boxes=[];
+  for(const o of it){let done=false;
+    for(const b of boxes){if(b.w+o.wt>mw)continue;const p=b.tryPlace(o);if(p){b.add(o,p);done=true;break}}
+    if(done)continue;
+    const want=seq[boxes.length]??seq[seq.length-1];let b,p;
+    for(const t of[want,...tk.filter(x=>x!==want)]){b=new PBox(t,inner[t],mw);p=b.tryPlace(o);if(p)break}
+    if(!p)return null;b.add(o,p);boxes.push(b)}
+  return boxes}
+function shrinkBox(b,asc,inner,mw,vol){
+  for(const t of asc){if(vol[t]>=vol[b.t])continue;
+    for(let s=0;s<4;s++){const r=rng(s+7),nb=new PBox(t,inner[t],mw);let ok=true;
+      const its=b.items.map(x=>x[0]).map(o=>[o,prod(o.d)*(1+(s?(r()-.5)*.4:0))]).sort((a,c)=>c[1]-a[1]).map(x=>x[0]);
+      for(const o of its){const p=nb.tryPlace(o);if(!p){ok=false;break}nb.add(o,p)}
+      if(ok)return nb}}
+  return b}
+const tick=()=>new Promise(r=>setTimeout(r,0));
+async function solve(types,units,mw,pad,onP){
+  const tk=Object.keys(types).sort((a,b)=>prod(types[b])-prod(types[a]));
+  const inner={},vol={};tk.forEach(t=>{inner[t]=types[t].map(v=>v-2*pad);vol[t]=prod(types[t])});
+  const fits=o=>tk.some(t=>o.rot.some(([w,d,h])=>w<=inner[t][0]&&d<=inner[t][1]&&h<=inner[t][2]));
+  const own=[],pack=[];for(const o of units){(o.wt>mw||!fits(o)?own:pack).push(o)}
+  if(!pack.length)return{boxes:[],own:own.map(o=>o.id)};
+  const nmax=Math.ceil(pack.reduce((a,o)=>a+o.wt,0)/mw)+3;let seqs=[];
+  if(tk.length===1)seqs=[[tk[0]]];else{const big=tk.slice(0,-1),small=tk[tk.length-1];const rec=(i,acc,left)=>{if(i===big.length){seqs.push(acc.concat(Array(12).fill(small)));return}for(let c=0;c<=left;c++)rec(i+1,acc.concat(Array(c).fill(big[i])),left-c)};rec(0,[],nmax);if(seqs.length>70){const r=rng(5);seqs.sort(()=>r()-.5);seqs.length=70}}
+  const ns=tk.length===1?24:10,total=seqs.length*ns;let done=0,best=null;const asc=tk.slice().reverse();
+  for(const seq of seqs)for(let s=0;s<ns;s++){
+    let bs=packRun(pack,s,seq,tk,mw,inner);done++;if(done%3===0){onP(done/total);await tick()}
+    if(!bs)continue;bs=bs.map(b=>shrinkBox(b,asc,inner,mw,vol));
+    const k=[bs.length,bs.reduce((a,b)=>a+vol[b.t],0),Math.max(...bs.map(b=>b.w))];
+    if(!best||k[0]<best.k[0]||(k[0]===best.k[0]&&(k[1]<best.k[1]||(k[1]===best.k[1]&&k[2]<best.k[2]))))best={k,bs}}
+  const boxes=best.bs.sort((a,b)=>vol[b.t]-vol[a.t]).map((b,i)=>({n:i+1,t:b.t,W:b.W,D:b.D,H:b.H,w:Math.round(b.w*100)/100,items:b.items.map(([o,p])=>({id:o.id,p}))}));
+  return{boxes,own:own.map(o=>o.id)};
+}
+
+$('calc').addEventListener('click',async()=>{
+  const msg=$('msg');msg.textContent='';
+  const fail=(t,el)=>{msg.textContent=t;if(el){el.focus();el.scrollIntoView({block:'center'})}};
+  const types={};for(let i=0;i<S.types.length;i++){const t=S.types[i];const k=t.findIndex(v=>!(v>0));if(k>=0)return fail(`Carton ${L(i)} needs all three sizes.`,document.querySelector(`[data-t="${i}"][data-j="${k}"]`));types[L(i)]=t.slice()}
+  if(!(S.mw>0))return fail('Set the maximum weight per carton.',$('mw'));
+  const pad=S.pad>0?S.pad:0;
+  if(Object.values(types).some(t=>t.some(v=>v-2*pad<=0)))return fail('The padding is thicker than a carton allows.',$('pad'));
+  const units=[];
+  for(let i=0;i<S.items.length;i++){const[n,a,b,c,w,q]=S.items[i];const k=[a,b,c].findIndex(v=>!(v>0));
+    if(k>=0)return fail(`“${n||'Box '+(i+1)}” needs all three sizes.`,document.querySelector(`[data-i="${i}"][data-j="${k+1}"]`));
+    if(!(w>=0))return fail(`“${n}” needs a weight.`,document.querySelector(`[data-i="${i}"][data-j="4"]`));
+    const qty=Math.max(1,Math.round(q||1));for(let k=0;k<qty;k++)units.push({id:`${i}.${k}`,name:n||'Box '+(i+1),d:[a,b,c],wt:+w||0,rot:rots([a,b,c]),k,qty})}
+  if(!units.length)return fail('Add some boxes to pack.',$('additem'));
+  const btn=$('calc'),lbl=$('calclbl'),bar=$('calcbar');btn.disabled=true;
+  try{
+    const res=await solve(types,units,S.mw,pad,f=>{lbl.textContent=`Calculating… ${Math.round(f*100)}%`;bar.style.width=f*100+'%'});
+    const info={};units.forEach(u=>info[u.id]={name:u.name+(u.qty>1?` #${u.k+1}`:''),d:u.d,w:u.wt});
+    S.res={...res,types,pad,mw:S.mw,info};S.chk={a:{},s:{},p:{}};cur=S.res.boxes[0]?.n||1;sels={};save();
+    renderPlan();show(2);
+  }catch(err){msg.textContent='Could not calculate: '+err.message}
+  btn.disabled=false;lbl.textContent='Calculate';bar.style.width='0';
+});
+
+// ---------- steps: the two panes slide, the stepper thumb slides ----------
+function placeThumb(){const b=$('go'+(S.step||1));$('thumb').style.width=b.offsetWidth+'px';$('thumb').style.transform=`translateX(${b.offsetLeft}px)`}
+function show(step){
+  S.step=step;save();
+  $('track').classList.toggle('at2',step===2);$('track').classList.toggle('at3',step===3);
+  for(const k of[1,2,3]){$('step'+k).inert=step!==k;$('go'+k).setAttribute('aria-current',step===k?'step':'false')}
+  if(step===3)renderExport();
+  $('go2').disabled=!S.res;$('openman').hidden=step!==2;placeThumb();
+  if(step===1)renderInputs();
+  const f=step===2?$('tab'+cur):null;f?.focus({preventScroll:true});
+}
+$('go1').addEventListener('click',()=>show(1));
+$('go2').addEventListener('click',()=>{if(S.res)show(2)});
+$('go3').addEventListener('click',()=>show(3));
+addEventListener('resize',placeThumb);
+
+// ---------- drawing ----------
+const C=Math.cos(Math.PI/6),SN=.5,P=(x,y,z)=>[(x-y)*C,(x+y)*SN-z];
+function hull(pts){pts=pts.slice().sort((a,b)=>a[0]-b[0]||a[1]-b[1]);const cr=(o,a,b)=>(a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0]);const lo=[],up=[];for(const p of pts){while(lo.length>1&&cr(lo[lo.length-2],lo[lo.length-1],p)<=0)lo.pop();lo.push(p)}for(const p of pts.reverse()){while(up.length>1&&cr(up[up.length-2],up[up.length-1],p)<=0)up.pop();up.push(p)}return lo.slice(0,-1).concat(up.slice(0,-1))}
+function corners(p){const[x,y,z,w,d,h]=p,r=[];for(const a of[x,x+w])for(const b of[y,y+d])for(const c of[z,z+h])r.push(P(a,b,c));return r}
+function polyOv(A,B){for(const poly of[A,B])for(let i=0;i<poly.length;i++){const a=poly[i],b=poly[(i+1)%poly.length],nx=b[1]-a[1],ny=a[0]-b[0];let a1=1/0,a2=-1/0,b1=1/0,b2=-1/0;for(const q of A){const t=q[0]*nx+q[1]*ny;a1=Math.min(a1,t);a2=Math.max(a2,t)}for(const q of B){const t=q[0]*nx+q[1]*ny;b1=Math.min(b1,t);b2=Math.max(b2,t)}const len=Math.hypot(nx,ny)||1;if(a2<=b1+.5*len||b2<=a1+.5*len)return false}return true}
+const behind=(a,b)=>a[0]+a[3]<=b[0]+.5||a[1]+a[4]<=b[1]+.5||a[2]+a[5]<=b[2]+.5;
+function depthOrder(its){const n=its.length,hs=its.map(i=>hull(corners(i.p))),adj=its.map(()=>[]),deg=Array(n).fill(0);
+  for(let i=0;i<n;i++)for(let j=i+1;j<n;j++){if(!polyOv(hs[i],hs[j]))continue;const ij=behind(its[i].p,its[j].p),ji=behind(its[j].p,its[i].p);let f;if(ij&&!ji)f=[i,j];else if(ji&&!ij)f=[j,i];else{const s=q=>q[0]+q[1]+q[2]+(q[3]+q[4]+q[5])/2;f=s(its[i].p)<=s(its[j].p)?[i,j]:[j,i]}adj[f[0]].push(f[1]);deg[f[1]]++}
+  const key=i=>its[i].p[0]+its[i].p[1]+its[i].p[2],out=[],used=new Set();let ready=[];for(let i=0;i<n;i++)if(!deg[i])ready.push(i);
+  while(out.length<n){if(!ready.length){let m=-1;for(let i=0;i<n;i++)if(!used.has(i)&&(m<0||key(i)<key(m)))m=i;ready.push(m)}ready.sort((a,b)=>key(a)-key(b));const i=ready.shift();if(used.has(i))continue;used.add(i);out.push(i);for(const j of adj[i])if(--deg[j]===0)ready.push(j)}
+  return out.map(i=>its[i])}
+function iso(b){
+  const W=b.W,D=b.D,H=b.H,pad=20,minX=P(0,D,0)[0],maxX=P(W,0,0)[0],minY=P(0,0,H)[1],maxY=P(W,D,0)[1];
+  const T=([x,y])=>(x-minX+pad).toFixed(1)+','+(y-minY+pad).toFixed(1);b._T=T;
+  const SK='stroke="rgba(20,22,27,.55)" stroke-width="1.2" stroke-linejoin="round"';
+  const pol=(pts,f,extra='')=>`<polygon points="${pts.map(T).join(' ')}" fill="${f}" ${extra}/>`;
+  let g=pol([P(0,0,0),P(W,0,0),P(W,D,0),P(0,D,0)],'var(--bg)','stroke="var(--mute)" stroke-width="1.2"')+pol([P(0,0,0),P(0,D,0),P(0,D,H),P(0,0,H)],'color-mix(in srgb,var(--bg) 70%,var(--line))','stroke="var(--mute)" stroke-opacity=".5"')+pol([P(0,0,0),P(W,0,0),P(W,0,H),P(0,0,H)],'color-mix(in srgb,var(--bg) 85%,var(--line))','stroke="var(--mute)" stroke-opacity=".5"');
+  for(const it of depthOrder(b.items)){const[x,y,z,w,d,h]=it.p,c=colOf(it.id);const[tx,ty]=T(P(x+w/2,y+d/2,z+h)).split(',');
+    g+=`<g class="blk" data-id="${it.id}">`+pol([P(x,y,z+h),P(x+w,y,z+h),P(x+w,y+d,z+h),P(x,y+d,z+h)],`color-mix(in srgb,${c} 70%,#fff)`,SK)+pol([P(x,y+d,z),P(x+w,y+d,z),P(x+w,y+d,z+h),P(x,y+d,z+h)],c,SK)+pol([P(x+w,y,z),P(x+w,y+d,z),P(x+w,y+d,z+h),P(x+w,y,z+h)],`color-mix(in srgb,${c} 72%,#1d2030)`,SK)+
+    `<text x="${tx}" y="${ty}" text-anchor="middle" dominant-baseline="central" font-family="JetBrains Mono,monospace" font-weight="600" font-size="${Math.max(18,Math.min(26,Math.sqrt(w*d)/8))}" fill="#14161b">${it.idx+1}</text><title>${it.idx+1}. ${esc(S.res.info[it.id].name)}</title></g>`}
+  const Ln=(a,c)=>{const[x1,y1]=T(a).split(','),[x2,y2]=T(c).split(',');return`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="var(--mute)" stroke-width="1.4" stroke-dasharray="6 5" pointer-events="none"/>`};
+  g+=Ln(P(W,0,H),P(W,D,H))+Ln(P(0,D,H),P(W,D,H))+Ln(P(W,D,0),P(W,D,H))+Ln(P(W,0,0),P(W,0,H))+Ln(P(0,D,0),P(0,D,H))+Ln(P(W,0,0),P(W,D,0))+Ln(P(0,D,0),P(W,D,0))+'<g class="selmark" pointer-events="none"></g>';
+  return`<svg class="iso" viewBox="0 0 ${(maxX-minX+pad*2).toFixed(0)} ${(maxY-minY+pad*2).toFixed(0)}" role="img" aria-label="Packing drawing for carton ${b.n}">${g}</svg>`}
+
+
+// ---------- step 2: plan ----------
+let cur=1,sels={};
+const boxOf=n=>S.res.boxes.find(b=>b.n===n);
+function prep(b){if(b._prep)return b;b.items.sort((a,c)=>a.p[2]-c.p[2]||a.p[1]-c.p[1]||a.p[0]-c.p[0]);b.items.forEach((it,i)=>it.idx=i);b._prep=1;return b}
+const packed=b=>b.items.filter(i=>S.chk.p[i.id]).length;
+const chk=(k,n,label,cls='chk')=>`<label class="${cls}${S.chk[k][n]?' on':''}"><input type="checkbox" data-ck="${k}" data-n="${n}" ${S.chk[k][n]?'checked':''}>${label}</label>`;
+function panelHTML(b){
+  const R=S.res;let lz=-1,li='';const kinds=new Map();
+  b.items.forEach(it=>{const z=Math.round(it.p[2]/10)*10,inf=R.info[it.id],done=S.chk.p[it.id],c=colOf(it.id);kinds.set(it.id.split('.')[0],[c,inf.name.replace(/ #\d+$/,'')]);
+    if(z!==lz){li+=`<li class="lay">${z===0?'Bottom layer':'From '+z+' mm up'}</li>`;lz=z}
+    const edge=it.p[5]>Math.min(...inf.d)+1;
+    li+=`<li class="r${done?' done':''}" data-id="${it.id}"><input type="checkbox" data-pk="${it.id}" ${done?'checked':''} aria-label="Packed: ${esc(inf.name)}"><span class="num" style="background:${c}">${it.idx+1}</span><span><span class="nm">${esc(inf.name)}</span><span class="d mono">${inf.d.join(' × ')}${edge?' · stand on edge':''}</span></span><span class="w">${fmt(inf.w)} kg</span></li>`});
+  const usable=b.W*b.D*b.H,vol=b.items.reduce((a,i)=>a+i.p[3]*i.p[4]*i.p[5],0);
+  return`<section class="cpanel" id="panel${b.n}" role="tabpanel" aria-labelledby="tab${b.n}" data-n="${b.n}" ${b.n===cur?'':'inert'}>
+    <div class="fig"><h2><span class="ttag">${b.t}</span>Carton ${b.n}</h2><div class="meta"><span class="mono">${R.types[b.t].join(' × ')}</span> · ${fmt(b.w)} kg · ${b.items.length} boxes · ${Math.round(vol/usable*100)}% full</div>
+      <div class="draw">${iso(b)}</div>
+      <div class="legend">${[...kinds.values()].map(([c,n])=>`<span><i class="sw" style="background:${c}"></i>${esc(n)}</span>`).join('')}</div></div>
+    <div class="lcol"><div class="chks">${chk('a',b.n,'Carton assembled')}${chk('s',b.n,'Sealed and labelled')}</div>
+      <div class="lsth">Pack from the bottom up <span class="cnt">${packed(b)} of ${b.items.length}</span></div>
+      <ul class="lst scroll" aria-label="Boxes in carton ${b.n}, bottom first">${li}</ul></div></section>`}
+const ringHTML=b=>{const sealed=S.chk.s[b.n];return`<span class="ring${sealed?' done':''}" style="--p:${Math.round(packed(b)/b.items.length*100)}">${sealed?ICK:''}</span>`};
+function renderPlan(){
+  const el=$('res'),R=S.res;if(!R){el.innerHTML='';return}
+  R.boxes.forEach(prep);if(!boxOf(cur))cur=R.boxes[0]?.n;
+  let h='<h1 class="vh">Packing plan</h1>';
+  if(R.own.length)h+=`<div class="warn">${R.own.length} box${R.own.length>1?'es are':' is'} too big or too heavy for every carton and must go separately: ${R.own.map(id=>esc(R.info[id].name)).join(', ')}.</div>`;
+  if(R.boxes.length){
+    h+=`<div class="tabs" role="tablist" aria-label="Cartons">${R.boxes.map(b=>`<button class="tab" role="tab" id="tab${b.n}" data-box="${b.n}" aria-selected="${b.n===cur}" aria-controls="panel${b.n}" tabindex="${b.n===cur?0:-1}">${ringHTML(b)}<span><span class="tt"><span class="ttag">${b.t}</span><b>Carton ${b.n}</b></span><small>${fmt(b.w)} kg · <span class="pc">${packed(b)}/${b.items.length}</span> packed</small></span></button>`).join('')}</div>
+    <div class="cview"><div class="ctrack" id="ctrack">${R.boxes.map(panelHTML).join('')}</div></div>`}
+  el.innerHTML=h;moveTrack(false);Object.keys(sels).forEach(n=>applySel(+n));renderMan();
+}
+function moveTrack(anim=true){const tr=$('ctrack');if(!tr)return;const i=S.res.boxes.findIndex(b=>b.n===cur);
+  if(!anim)tr.style.transition='none';tr.style.transform=`translateX(calc(${-i} * (100% + var(--s6))))`;if(!anim){tr.offsetWidth;tr.style.transition=''}}
+function switchCarton(n,focusTab){if(!S.res||n===cur)return;cur=n;
+  document.querySelectorAll('.tab').forEach(t=>{const on=+t.dataset.box===n;t.setAttribute('aria-selected',on);t.tabIndex=on?0:-1});
+  document.querySelectorAll('.cpanel').forEach(p=>p.inert=+p.dataset.n!==n);
+  document.querySelectorAll('.mrow').forEach(m=>m.classList.toggle('cur',+m.dataset.n===n));
+  const t=$('tab'+n);t?.scrollIntoView({inline:'nearest',block:'nearest',behavior:reduced()?'auto':'smooth'});if(focusTab)t?.focus({preventScroll:true});
+  moveTrack(true)}
+function applySel(n){
+  const pn=$('panel'+n),b=boxOf(n);if(!pn||!b)return;const svg=pn.querySelector('svg.iso'),sel=sels[n],it=b.items.find(i=>i.id===sel);
+  const front=new Set();if(it){const hs=hull(corners(it.p));for(const o of b.items)if(o!==it&&polyOv(hs,hull(corners(o.p)))&&behind(it.p,o.p)&&!behind(o.p,it.p))front.add(o.id)}
+  svg.querySelectorAll('g.blk').forEach(g=>g.classList.toggle('front',front.has(g.dataset.id)));
+  pn.querySelectorAll('li.r').forEach(l=>l.classList.toggle('sel',l.dataset.id===sel));
+  const m=svg.querySelector('.selmark');
+  m.innerHTML=it?`<polygon points="${hull(corners(it.p)).map(b._T).join(' ')}" fill="none" stroke="var(--acc)" stroke-width="4" stroke-linejoin="round"/>`:''}
+$('res').addEventListener('click',e=>{
+  const t=e.target.closest('.tab');if(t){switchCarton(+t.dataset.box,true);return}
+  if(e.target.closest('input,label'))return;
+  const g=e.target.closest('g.blk,li.r');if(!g)return;const n=+g.closest('.cpanel').dataset.n;
+  sels[n]=sels[n]===g.dataset.id?null:g.dataset.id;applySel(n);
+  if(sels[n]&&g.tagName==='g')$('panel'+n).querySelector(`li.r[data-id="${sels[n]}"]`)?.scrollIntoView({block:'nearest',behavior:reduced()?'auto':'smooth'})});
+$('res').addEventListener('keydown',e=>{if(!e.target.closest('.tab')||!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;e.preventDefault();
+  const ns=S.res.boxes.map(b=>b.n),i=ns.indexOf(cur);const j=e.key==='Home'?0:e.key==='End'?ns.length-1:(i+(e.key==='ArrowRight'?1:-1)+ns.length)%ns.length;switchCarton(ns[j],true)});
+// ticks update in place, so scroll positions and the slide state are kept
+document.addEventListener('change',e=>{const x=e.target;
+  if(x.dataset.pk){if(x.checked)S.chk.p[x.dataset.pk]=1;else delete S.chk.p[x.dataset.pk]}
+  else if(x.dataset.ck){const k=x.dataset.ck,n=+x.dataset.n;if(x.checked)S.chk[k][n]=1;else delete S.chk[k][n]}
+  else return;
+  save();refreshTicks();});
+function refreshTicks(){
+  document.querySelectorAll('input[data-pk]').forEach(i=>{const on=!!S.chk.p[i.dataset.pk];i.checked=on;i.closest('li').classList.toggle('done',on)});
+  document.querySelectorAll('input[data-ck]').forEach(i=>{const on=!!S.chk[i.dataset.ck][i.dataset.n];i.checked=on;i.closest('label').classList.toggle('on',on)});
+  for(const b of S.res.boxes){const t=$('tab'+b.n);if(t){t.querySelector('.ring').outerHTML=ringHTML(b);t.querySelector('.pc').textContent=`${packed(b)}/${b.items.length}`}
+    const p=$('panel'+b.n);if(p)p.querySelector('.cnt').textContent=`${packed(b)} of ${b.items.length}`}
+  const a=document.activeElement,inMan=a&&a.closest&&a.closest('#man,#man2'),key=a&&a.dataset&&a.dataset.ck?`[data-ck="${a.dataset.ck}"][data-n="${a.dataset.n}"]`:null;
+  const st=[$('man').parentElement.scrollTop,drawer.querySelector('.Drawer-sheet').scrollTop];
+  renderMan();$('man').parentElement.scrollTop=st[0];drawer.querySelector('.Drawer-sheet').scrollTop=st[1];
+  if(inMan&&key)inMan.querySelector(key)?.focus({preventScroll:true})}
+
+// ---------- manifest ----------
+function totHTML(){const R=S.res,bs=R.boxes,cnt={};bs.forEach(b=>cnt[b.t]=(cnt[b.t]||0)+1);
+  const used=bs.reduce((a,b)=>a+b.items.reduce((s,i)=>s+i.p[3]*i.p[4]*i.p[5],0),0),cap=bs.reduce((a,b)=>a+b.W*b.D*b.H,0);
+  return`<h3 class="toth">Shipment</h3><div class="tot">`+Object.entries(cnt).map(([t,c])=>`<span><span class="ttag">${t}</span> <span class="mono">${R.types[t].join(' × ')}</span></span><b>${c} ×</b>`).join('')+
+  `<span>Cartons</span><b>${bs.length}</b><span>Boxes</span><b>${bs.reduce((a,b)=>a+b.items.length,0)}</b><span>Net weight</span><b>${fmt(bs.reduce((a,b)=>a+b.w,0))} kg</b><span>Space used</span><b>${cap?Math.round(used/cap*100):0}%</b><span>Carton volume</span><b>${Math.round(bs.reduce((a,b)=>a+prod(R.types[b.t]),0)/1e6)} L</b><span>Limits</span><b>${R.mw} kg · ${R.pad} mm</b></div>`}
+function manHTML(){
+  const R=S.res;if(!R||!R.boxes.length)return'<p class="note">Calculate a plan to get the manifest.</p>';
+  const bs=R.boxes,ni=bs.reduce((a,b)=>a+b.items.length,0),np=bs.reduce((a,b)=>a+packed(b),0),ns=bs.filter(b=>S.chk.s[b.n]).length,na=bs.filter(b=>S.chk.a[b.n]).length;
+  const pc=Math.round((na+ns+np)/(bs.length*2+ni)*100);$('manpct').textContent=pc+'%';
+  return`<div class="big"><b>${pc}%</b><span>done</span></div><div class="prog" role="progressbar" aria-label="Overall progress" aria-valuenow="${pc}" aria-valuemin="0" aria-valuemax="100"><i style="width:${pc}%"></i></div>
+  <div class="pcount"><span><b>${na}/${bs.length}</b>assembled</span><span><b>${np}/${ni}</b>boxes packed</span><span><b>${ns}/${bs.length}</b>sealed</span></div>`+
+  (R.own.length?`<div class="warn">Ship separately: ${R.own.map(id=>esc(R.info[id].name)).join(', ')}</div>`:'')+
+  bs.map(b=>{const p=packed(b);return`<div class="mrow${b.n===cur?' cur':''}" data-n="${b.n}"><div class="t"><span class="ttag">${b.t}</span><button data-goto="${b.n}">Carton ${b.n}</button><span class="mono">${fmt(b.w)} kg</span></div><div class="s"><span class="mono">${R.types[b.t].join(' × ')}</span> · ${b.items.length} boxes</div>
+    <div class="steps3">${chk('a',b.n,'Assembled','st')}<span class="st ro${p===b.items.length?' on':''}"><span class="pk">${p}/${b.items.length}</span>Packed</span>${chk('s',b.n,'Sealed','st')}</div></div>`}).join('')+
+  totHTML()+`<button class="linkbtn" data-reset><svg class="i" viewBox="0 0 24 24" style="width:16px;height:16px"><path d="M4 12a8 8 0 1 0 3-6.2M4 4v4h4"/></svg><span>Clear all ticks</span></button>`;
+}
+function renderMan(){const h=manHTML();$('man').innerHTML=h;$('man2').innerHTML=h}
+function manClick(e){
+  const a=e.target.closest('[data-goto]');if(a){if(drawer.open)closeDrawer();switchCarton(+a.dataset.goto,!drawer.open);return}
+  const r=e.target.closest('[data-reset]');if(r){if(r.dataset.arm){S.chk={a:{},s:{},p:{}};save();refreshTicks()}else{r.dataset.arm=1;r.classList.add('arm');r.lastChild.textContent='Click again to clear every tick';setTimeout(()=>{if(r.isConnected){delete r.dataset.arm;r.classList.remove('arm');r.lastChild.textContent='Clear all ticks'}},3000)}}}
+$('man').addEventListener('click',manClick);$('man2').addEventListener('click',manClick);
+
+// ---------- step 3: export ----------
+const storageOK=(()=>{try{const k='__bp_t';localStorage.setItem(k,'1');localStorage.removeItem(k);return true}catch(_){return false}})();
+const b64e=u=>{let s='';for(let i=0;i<u.length;i+=0x8000)s+=String.fromCharCode.apply(null,u.subarray(i,i+0x8000));return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')};
+const b64d=s=>{s=s.replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';const b=atob(s),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return u};
+async function encodeState(){
+  const o={v:1,types:S.types,items:S.items,mw:S.mw,pad:S.pad,sample:!!S.sample,res:S.res,chk:S.chk};
+  let u=new TextEncoder().encode(JSON.stringify(o)),pre='BP1.';
+  if('CompressionStream' in window){try{u=new Uint8Array(await new Response(new Blob([u]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer());pre='BP1z.'}catch(_){}}
+  return pre+b64e(u)}
+async function decodeState(code){
+  code=code.replace(/\s+/g,'');const m=code.match(/^BP1(z?)\.(.+)$/);if(!m)throw new Error('This doesn’t look like a Box packer save code.');
+  let u=b64d(m[2]);
+  if(m[1]){if(!('DecompressionStream' in window))throw new Error('This browser can’t open compressed codes. Try a newer browser.');u=new Uint8Array(await new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer())}
+  const o=JSON.parse(new TextDecoder().decode(u));
+  if(!o||!Array.isArray(o.types)||!Array.isArray(o.items))throw new Error('The code is incomplete.');
+  return o}
+const DOT=(on,label)=>`<span class="dot${on?' on':''}" title="${label}">${on?ICK:''}</span>`;
+function renderExport(){
+  const ss=$('storestat');ss.className='store'+(storageOK?'':' bad');
+  ss.innerHTML=storageOK?`<svg class="i" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></svg><span>Saved automatically in this browser. Your work is still here when you come back.</span>`
+    :`<svg class="i" viewBox="0 0 24 24"><path d="M12 8v5M12 16.5v.5"/><path d="M10.3 4 2.5 18a2 2 0 0 0 1.7 3h15.6a2 2 0 0 0 1.7-3L13.7 4a2 2 0 0 0-3.4 0z"/></svg><span>This browser isn’t allowing storage here, so your work is lost when the page closes. Copy the save code to keep it.</span>`;
+  $('savecode').value='…';encodeState().then(c=>$('savecode').value=c);
+  const R=S.res,el=$('eover');
+  $('printsec').hidden=!(R&&R.boxes.length);
+  if(!R||!R.boxes.length){el.innerHTML=`<div class="empty"><b>No plan yet</b>Calculate one in step 1, or load a save code.</div>`;return}
+  const bs=R.boxes,ni=bs.reduce((a,b)=>a+b.items.length,0),np=bs.reduce((a,b)=>a+packed(b),0),ns=bs.filter(b=>S.chk.s[b.n]).length,na=bs.filter(b=>S.chk.a[b.n]).length,pc=Math.round((na+ns+np)/(bs.length*2+ni)*100);
+  el.innerHTML=`<div class="ov"><div><div class="big"><b>${pc}%</b><span>done</span></div><div class="prog"><i style="width:${pc}%"></i></div>
+    <div class="pcount ovc"><span><b>${na}/${bs.length}</b>assembled</span><span><b>${np}/${ni}</b>boxes packed</span><span><b>${ns}/${bs.length}</b>sealed</span></div></div>
+    <table class="otab"><thead><tr><th>Carton</th><th class="hm">Size, mm</th><th class="r hm">Weight</th><th class="r">Boxes</th><th class="c">Built</th><th class="c">Packed</th><th class="c">Sealed</th></tr></thead><tbody>
+    ${bs.map(b=>{const p=packed(b);return`<tr><td><button data-open="${b.n}"><span class="ttag">${b.t}</span>Carton ${b.n}</button></td><td class="mono hm">${R.types[b.t].join(' × ')}</td><td class="r mono hm">${fmt(b.w)} kg</td><td class="r mono">${b.items.length}</td><td class="c">${DOT(S.chk.a[b.n],'Assembled')}</td><td class="c">${p===b.items.length?DOT(1,'Packed'):`<span class="mono" style="font-size:12px;color:var(--mute)">${p}/${b.items.length}</span>`}</td><td class="c">${DOT(S.chk.s[b.n],'Sealed')}</td></tr>`}).join('')}
+    </tbody></table></div>`;
+  renderPaper()}
+function paperHTML(){
+  const R=S.res,bs=R.boxes,o={det:$('o-det').checked,draw:$('o-draw').checked,page:$('o-page').checked,ticks:$('o-ticks').checked};
+  const T=on=>`<span class="cb${o.ticks&&on?' on':''}"></span>`,cnt={};bs.forEach(b=>cnt[b.t]=(cnt[b.t]||0)+1);
+  const ni=bs.reduce((a,b)=>a+b.items.length,0),tw=bs.reduce((a,b)=>a+b.w,0),vol=Math.round(bs.reduce((a,b)=>a+prod(R.types[b.t]),0)/1e6);
+  let h=`<h1>Packing manifest</h1><p class="pm">${new Date().toLocaleDateString(undefined,{year:'numeric',month:'long',day:'numeric'})} · ${Object.entries(cnt).map(([t,c])=>`${c} × ${t} ${R.types[t].join('×')} mm`).join(', ')} · limits ${R.mw} kg, ${R.pad} mm padding</p>
+  <div class="kv"><div><b>${bs.length}</b><span>cartons</span></div><div><b>${ni}</b><span>boxes</span></div><div><b>${fmt(tw)} kg</b><span>net weight</span></div><div><b>${vol} L</b><span>carton volume</span></div></div>`;
+  if(R.own.length)h+=`<div class="warnp">Not in any carton, ship separately: ${R.own.map(id=>esc(R.info[id].name)).join(', ')}</div>`;
+  h+=`<table><thead><tr><th>Carton</th><th>Type</th><th>Outside size, mm</th><th class="r">Boxes</th><th class="r">Weight</th><th class="c">Built</th><th class="c">Packed</th><th class="c">Sealed</th></tr></thead><tbody>${bs.map(b=>`<tr><td><b>${b.n}</b></td><td><span class="tg">${b.t}</span></td><td class="m">${R.types[b.t].join(' × ')}</td><td class="r m">${b.items.length}</td><td class="r m">${fmt(b.w)} kg</td><td class="c">${T(S.chk.a[b.n])}</td><td class="c">${T(packed(b)===b.items.length)}</td><td class="c">${T(S.chk.s[b.n])}</td></tr>`).join('')}</tbody></table>`;
+  if(o.det||o.draw)bs.forEach((b,i)=>{prep(b);let rows='',lz=-1;
+    b.items.forEach(it=>{const z=Math.round(it.p[2]/10)*10,inf=R.info[it.id];if(z!==lz){rows+=`<tr class="lay"><td colspan="5">${z===0?'Bottom layer':'From '+z+' mm up'}</td></tr>`;lz=z}
+      const edge=it.p[5]>Math.min(...inf.d)+1;rows+=`<tr><td class="c">${T(S.chk.p[it.id])}</td><td><span class="nb" style="background:${colOf(it.id)}">${it.idx+1}</span></td><td>${esc(inf.name)}${edge?' <span style="color:#5f6470">· on edge</span>':''}</td><td class="m">${inf.d.join('×')}</td><td class="r m">${fmt(inf.w)}</td></tr>`});
+    h+=`<section class="pc${o.page?' pg':''}"><h2><span class="tg">${b.t}</span>Carton ${b.n} <span class="m" style="font-weight:400;color:#5f6470">${R.types[b.t].join(' × ')} mm · ${fmt(b.w)} kg · ${b.items.length} boxes</span></h2>
+      <div class="pcg${o.draw?'':' nodraw'}">${o.draw?`<div>${iso(b)}</div>`:''}${o.det?`<table><thead><tr><th class="c">✓</th><th>#</th><th>Box</th><th>Size, mm</th><th class="r">kg</th></tr></thead><tbody>${rows}</tbody></table>`:''}</div></section>`});
+  h+=`<div class="sig"><div>Packed by</div><div>Checked by</div></div>`;
+  return h.replace(/<title>[^<]*<\/title>/g,'').replace(/ class="blk"/g,'')}
+function renderPaper(){if(S.res&&S.res.boxes.length)$('pdoc').innerHTML=paperHTML()}
+['o-det','o-draw','o-page','o-ticks'].forEach(id=>$(id).addEventListener('change',renderPaper));
+$('printbtn').addEventListener('click',()=>{$('printdoc').innerHTML=`<div class="paper">${paperHTML()}</div>`;try{print()}catch(_){}});
+$('dlhtml').addEventListener('click',()=>{
+  const doc=`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Packing manifest</title><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet"><style>body{margin:0;background:#eee;padding:24px}@page{margin:14mm}@media print{body{background:#fff;padding:0}.paper{box-shadow:none!important;padding:0!important;max-width:none!important}}${$('pcss').textContent.split('\n#printdoc')[0]}</style></head><body><div class="paper">${paperHTML()}</div></body></html>`;
+  saveFile('Packing manifest.html',doc,'text/html')});
+// In the Claude artifact viewer files go through the downloads capability; a standalone copy uses a plain link
+let dlNS;const dlReady=(window.claude&&typeof window.claude.use==='function')?window.claude.use('downloads').then(d=>dlNS=d).catch(()=>null):Promise.resolve(null);
+async function saveFile(name,text,type){const m=$('copymsg');
+  if(window.claude&&typeof window.claude.use==='function'){const d=dlNS||await dlReady;if(d){try{await d.save({filename:name,data:text})}catch(_){}return}}
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)}
+$('eover').addEventListener('click',e=>{const b=e.target.closest('[data-open]');if(!b)return;const n=+b.dataset.open;show(2);switchCarton(n,true)});
+$('copycode').addEventListener('click',async()=>{const ta=$('savecode'),m=$('copymsg');m.className='okmsg';
+  try{await navigator.clipboard.writeText(ta.value);m.textContent='Copied.'}catch(_){ta.focus();ta.select();let ok=false;try{ok=document.execCommand('copy')}catch(_){}m.textContent=ok?'Copied.':'Select the code and copy it with Ctrl+C.'}
+  setTimeout(()=>m.textContent='',3000)});
+$('loadbtn').addEventListener('click',async()=>{const b=$('loadbtn'),m=$('loadmsg'),v=$('loadcode').value.trim();m.className='okmsg';
+  if(!v){m.className='okmsg err';m.textContent='Paste a save code first.';$('loadcode').focus();return}
+  let o;try{o=await decodeState(v)}catch(err){m.className='okmsg err';m.textContent=err.message||'This code could not be read.';return}
+  if((S.res||!S.sample)&&!b.dataset.arm){b.dataset.arm=1;b.querySelector('span').textContent='Replace my current work';b.classList.add('pri');m.textContent='';setTimeout(()=>{delete b.dataset.arm;b.querySelector('span').textContent='Load';b.classList.remove('pri')},4000);return}
+  delete b.dataset.arm;b.querySelector('span').textContent='Load';b.classList.remove('pri');
+  S={types:o.types,items:o.items,mw:o.mw??20,pad:o.pad??0,sample:!!o.sample,res:o.res||null,chk:o.chk||{a:{},s:{},p:{}},step:3};
+  if(S.res)S.res.boxes.forEach(x=>{delete x._prep});sels={};cur=S.res?.boxes[0]?.n||1;save();
+  renderInputs();if(S.res)renderPlan();else $('res').innerHTML='';
+  $('loadcode').value='';$('go2').disabled=!S.res;renderExport();
+  m.textContent=`Loaded ${S.items.length} box type${S.items.length===1?'':'s'}${S.res?` and a plan with ${S.res.boxes.length} carton${S.res.boxes.length===1?'':'s'}`:''}.`});
+
+// ---------- drawer ----------
+const drawer=$('drawer'),openBtn=$('openman'),scroller=drawer.querySelector('.Drawer-scroller'),sheet=drawer.querySelector('.Drawer-sheet');
+const openPos=()=>scroller.scrollWidth-scroller.clientWidth;
+async function openDrawer(){drawer.showModal();
+  if(!CSS.supports('scroll-initial-target','nearest')){scroller.scrollTo({left:0,behavior:'instant'});await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))}
+  scroller.scrollTo({left:openPos(),behavior:'auto'})}
+function closeDrawer(){scroller.scrollTo({left:0,behavior:'auto'})}
+const vis=1/innerWidth;
+new IntersectionObserver(es=>{const e=es.at(-1);if(e.intersectionRatio<vis&&drawer.open){drawer.close();openBtn.setAttribute('aria-expanded','false')}if(e.intersectionRatio===1)openBtn.setAttribute('aria-expanded','true')},{root:drawer,threshold:[vis,1]}).observe(sheet);
+if(!CSS.supports('animation-timeline: scroll()'))scroller.addEventListener('scroll',()=>drawer.style.setProperty('--drawer-backdrop',Math.min(1,scroller.scrollLeft/sheet.offsetWidth)));
+openBtn.addEventListener('click',openDrawer);
+$('closeman').addEventListener('click',closeDrawer);
+drawer.addEventListener('click',e=>{if(!sheet.contains(e.target))closeDrawer()});
+drawer.addEventListener('cancel',e=>{if(e.cancelable){e.preventDefault();closeDrawer()}});
+
+// ---------- start (no slide on first paint) ----------
+renderInputs();if(S.res){cur=S.res.boxes[0]?.n||1;renderPlan()}
+$('track').style.transition='none';$('thumb').style.transition='none';
+show(S.step===3?3:S.res&&S.step===2?2:1);
+requestAnimationFrame(()=>requestAnimationFrame(()=>{$('track').style.transition='';$('thumb').style.transition=''}));
+document.fonts?.ready.then(placeThumb);
+}
+</script>
+</body>
+</html>
